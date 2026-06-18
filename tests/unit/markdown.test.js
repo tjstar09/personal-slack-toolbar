@@ -51,11 +51,12 @@ describe('simpleMarkdownRender (fallback parser)', () => {
 
   it('should escape HTML entities to prevent XSS', () => {
     const result = simpleMarkdownRender('<script>alert("xss")</script>');
-    // The parser escapes &, <, > first, so < becomes <
+    // The esc() function replaces &→&  <→<  >→>
     expect(result).not.toContain('<script>');
     expect(result).not.toContain('<Script>');
-    expect(result).toContain('&');  // & is escaped to &
-    expect(result).toContain('lt;script');  // <script... is rendered as entities
+    // <script>alert("xss")</script>
+    expect(result).toContain('&');
+    expect(result).toContain('<');
   });
 });
 
