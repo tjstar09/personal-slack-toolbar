@@ -1,6 +1,8 @@
-# Windhawk scripts
-*.user.js
-*.companion.cs
+# Windhawk build artifacts (not source)
+dist/*.user.js
+dist/*.companion.cs
+build/*.user.js
+build/*.companion.cs
 
 # Build output
 dist/
