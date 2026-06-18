@@ -1,0 +1,56 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches:
+      - develop
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+permissions:
+  contents: read
+  checks: write
+  pull-requests: write
+
+jobs:
+  required-checks:
+    name: Required Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint check
+        run: npx eslint src/ tests/
+
+      - name: Unit tests
+        run: npx vitest run --reporter=verbose
+
+      - name: Check file structure
+        run: |
+          REQUIRED_FILES=(
+            "src/windhawk/slack-toolbar.user.js"
+            "src/windhawk/slack-toolbar.companion.cs"
+            "src/modules/config.js"
+            "src/modules/markdown.js"
+            "src/modules/search.js"
+            "src/modules/sinks/sink-registry.js"
+            "src/modules/sinks/local-md-sink.js"
+          )
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::Missing required file: $file"
+              exit 1
+            fi
+            echo "  [OK] $file"
+          done

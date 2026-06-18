@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Extract version from tag
+        id: tag
+        run: |
+          TAG=${GITHUB_REF#refs/tags/}
+          echo "TAG=$TAG" >> $GITHUB_OUTPUT
+          echo "VERSION=${TAG#v}" >> $GITHUB_OUTPUT
+
+      - name: Validate version matches package.json
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          TAG_VERSION="${{ steps.tag.outputs.VERSION }}"
+          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match package.json ($PKG_VERSION)"
+            exit 1
+          fi
+
+      - name: Build release artifacts
+        run: |
+          mkdir -p dist
+          cp src/windhawk/slack-toolbar.user.js dist/windhawk-script-v${{ steps.tag.outputs.VERSION }}.js
+          cp src/windhawk/slack-toolbar.companion.cs dist/windhawk-script-v${{ steps.tag.outputs.VERSION }}.cs
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum * > checksums.sha256
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.TAG }}
+          name: Release ${{ steps.tag.outputs.TAG }}
+          body: |
+            ## Windhawk Scripts ${{ steps.tag.outputs.TAG }}
+
+            ### Artifacts
+            - `windhawk-script-v${{ steps.tag.outputs.VERSION }}.js` — Main injection script
+            - `windhawk-script-v${{ steps.tag.outputs.VERSION }}.cs` — Companion C# script
+            - `checksums.sha256` — Integrity manifest
+
+            ### Installation
+            1. Download the scripts
+            2. Copy to `%USERPROFILE%\Documents\Windhawk\Scripts\`
+            3. Enable in Windhawk UI
+            4. Restart Slack Desktop
+
+            ### Rollback
+            To revert: `git revert <this-release-commit> && git push origin main`
+          files: |
+            dist/*
+          draft: false
+          prerelease: false

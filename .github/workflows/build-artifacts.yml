@@ -1,0 +1,55 @@
+name: Build Artifacts
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Bundle and Package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate JS script syntax
+        run: npx eslint src/windhawk/slack-toolbar.user.js
+
+      - name: Determine version
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Bundle main JS script
+        run: |
+          mkdir -p dist
+          cp src/windhawk/slack-toolbar.user.js dist/windhawk-script-v${{ steps.version.outputs.VERSION }}.js
+          cp src/windhawk/slack-toolbar.companion.cs dist/windhawk-script-v${{ steps.version.outputs.VERSION }}.cs
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum * > checksums.sha256
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windhawk-scripts-v${{ steps.version.outputs.VERSION }}
+          path: dist/
+          retention-days: 30

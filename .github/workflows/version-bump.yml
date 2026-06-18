@@ -1,0 +1,107 @@
+name: Version Bump
+
+on:
+  push:
+    branches:
+      - develop
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  version-bump:
+    name: Auto-bump version from conventional commits
+    runs-on: ubuntu-latest
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Get conventional commit bump type
+        id: bump
+        run: |
+          COMMIT_MSG=$(git log -1 --pretty=format:"%s" HEAD)
+          echo "Commit message: $COMMIT_MSG"
+
+          # Conventional Commits mapping:
+          # fix: → PATCH
+          # feat: → MINOR
+          # BREAKING CHANGE or feat!: → MAJOR
+          # chore/docs/style/refactor → no bump
+
+          if echo "$COMMIT_MSG" | grep -qE "^.*!:" || echo "$COMMIT_MSG" | grep -qi "BREAKING CHANGE"; then
+            echo "BUMP=major" >> $GITHUB_OUTPUT
+          elif echo "$COMMIT_MSG" | grep -qE "^feat"; then
+            echo "BUMP=minor" >> $GITHUB_OUTPUT
+          elif echo "$COMMIT_MSG" | grep -qE "^fix"; then
+            echo "BUMP=patch" >> $GITHUB_OUTPUT
+          else
+            echo "BUMP=none" >> $GITHUB_OUTPUT
+            echo "::notice::No version bump triggered (commit is not feat/fix/BREAKING)"
+          fi
+
+      - name: Bump version in package.json
+        if: steps.bump.outputs.BUMP != 'none'
+        run: |
+          CURRENT=$(node -p "require('./package.json').version")
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
+          case "${{ steps.bump.outputs.BUMP }}" in
+            major)
+              MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
+              ;;
+            minor)
+              MINOR=$((MINOR + 1)); PATCH=0
+              ;;
+            patch)
+              PATCH=$((PATCH + 1))
+              ;;
+          esac
+          NEW_VERSION="$MAJOR.$MINOR.$PATCH"
+          echo "Bumping $CURRENT → $NEW_VERSION (${{ steps.bump.outputs.BUMP }})"
+
+          # Update package.json
+          node -e "
+            const pkg = require('./package.json');
+            pkg.version = '$NEW_VERSION';
+            require('fs').writeFileSync('./package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+
+          # Commit and tag
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add package.json
+          git commit -m "chore(release): bump to v$NEW_VERSION [skip ci]"
+          git tag "v$NEW_VERSION"
+          git push origin develop --tags
+
+      - name: Create version bump PR to main
+        if: steps.bump.outputs.BUMP != 'none'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          base: main
+          branch: release/v${{ steps.bump.outputs.NEW_VERSION }}
+          title: 'Release v${{ steps.bump.outputs.NEW_VERSION }}'
+          body: |
+            ## Release v${{ steps.bump.outputs.NEW_VERSION }}
+
+            Automated version bump triggered by commit:
+            ```
+            ${{ github.event.head_commit.message }}
+            ```
+
+            Bump type: `${{ steps.bump.outputs.BUMP }}`
+
+            ### Checklist
+            - [ ] CI passes on this PR
+            - [ ] Artifacts build successfully
+            - [ ] Squash-merge to main
+            - [ ] Tag will be already present on develop
+          commit-message: 'chore(release): prepare v${{ steps.bump.outputs.NEW_VERSION }} [skip ci]'

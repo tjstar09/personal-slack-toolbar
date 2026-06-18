@@ -1,0 +1,28 @@
+{
+  "description": "Windhawk Config for Personal Slack Toolbar. Import into Windhawk settings UI.",
+  "version": 1,
+  "activeProfile": "default",
+  "profiles": {
+    "default": {
+      "hotkey": {
+        "modifiers": ["Win", "Shift"],
+        "key": "S"
+      },
+      "sink": {
+        "type": "local-md",
+        "config": {
+          "filePath": "%USERPROFILE%\\Documents\\SlackToolbar\\notes.md"
+        }
+      },
+      "composer": {
+        "defaultChannel": "general",
+        "autoPreview": true,
+        "theme": "auto"
+      },
+      "search": {
+        "maxResults": 50,
+        "shardMonths": 3
+      }
+    }
+  }
+}
