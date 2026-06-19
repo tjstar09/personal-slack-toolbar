@@ -55,44 +55,104 @@ function renderMarkdown(md) {
 }
 
 /**
+ * Escapes HTML entities: & → &  < → <  > → >
+ * Also escapes " → " for safety.
+ */
+function escapeHtml(str) {
+  var a = String.fromCharCode(38);
+  var amp = a + 'amp;', lt = a + 'lt;', gt = a + 'gt;', quot = a + 'quot;';
+  return str.replace(/[&<>"]/g, function(c) {
+    if (c === '&') return amp;
+    if (c === '<') return lt;
+    if (c === '>') return gt;
+    if (c === '"') return quot;
+    return c;
+  });
+}
+
+/**
  * Minimal markdown renderer for environments without marked library.
  * Supports: **bold**, *italic*, `code`, ```code blocks```, > blockquote, links, lists.
+ *
+ * Strategy: Process markdown → HTML syntax FIRST, then escape only the non-HTML
+ * portions of the result.
  *
  * @param {string} md - Raw markdown
  * @returns {string} HTML (unsanitized)
  */
 function simpleMarkdownRender(md) {
-  let html = md
-    // Escape HTML entities first
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    // Code blocks
-    .replace(/```(\w*)\n([\s\S]*?)```/g, '<pre><code>$2</code></pre>')
-    // Inline code
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    // Bold
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    // Italic
-    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-    // Strikethrough
-    .replace(/~~([^~]+)~~/g, '<s>$1</s>')
-    // Blockquote
-    .replace(/^>\s?(.*)$/gm, '<blockquote>$1</blockquote>')
-    // Links
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
-    // Autolink raw URLs
-    .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank">$1</a>');
+  // Step 1: Extract code blocks (they should not be processed for markdown)
+  var codeBlocks = [];
+  var text = md.replace(/```(\w*)\n([\s\S]*?)```/g, function(m, lang, code) {
+    codeBlocks.push('<pre><code>' + code + '</code></pre>');
+    return '\x00CODE' + (codeBlocks.length - 1) + '\x00';
+  });
 
-  // Wrap in paragraphs (double newline separation)
-  html = html.split(/\n\n+/).map(p => {
-    if (!p.startsWith('<') && !p.endsWith('>')) {
-      return `<p>${p.replace(/\n/g, '<br>')}</p>`;
+  // Step 2: Process blockquotes (lines starting with >) — tokenize to protect from escaping
+  var blockquoteTokens = [];
+  var lines = text.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    var m = lines[i].match(/^>\s?(.*)/);
+    if (m) {
+      blockquoteTokens.push('<blockquote>' + m[1] + '</blockquote>');
+      lines[i] = '\x00Q' + (blockquoteTokens.length - 1) + '\x00';
+    }
+  }
+  text = lines.join('\n');
+
+  // Step 3: Process inline markdown BEFORE escaping HTML entities.
+  // We use markers for generated HTML to protect them from escaping.
+  var tokens = [];
+  text = text
+    // Bold
+    .replace(/\*\*([^*]+)\*\*/g, function(m, content) {
+      tokens.push('<strong>' + content + '</strong>');
+      return '\x00B' + (tokens.length - 1) + '\x00';
+    })
+    // Italic
+    .replace(/\*([^*]+)\*/g, function(m, content) {
+      tokens.push('<em>' + content + '</em>');
+      return '\x00I' + (tokens.length - 1) + '\x00';
+    })
+    // Strikethrough
+    .replace(/~~([^~]+)~~/g, function(m, content) {
+      tokens.push('<s>' + content + '</s>');
+      return '\x00S' + (tokens.length - 1) + '\x00';
+    })
+    // Inline code
+    .replace(/`([^`]+)`/g, function(m, content) {
+      tokens.push('<code>' + content + '</code>');
+      return '\x00C' + (tokens.length - 1) + '\x00';
+    })
+    // Links: [text](url)
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, function(m, linkText, url) {
+      tokens.push('<a href="' + url + '" target="_blank">' + linkText + '</a>');
+      return '\x00L' + (tokens.length - 1) + '\x00';
+    })
+    // Autolink raw URLs — only match plain URLs, NOT URLs already inside href="..."
+    .replace(/(?:^|\s)(https?:\/\/[^\s<>]+)/g, function(m, url) {
+      tokens.push('<a href="' + url + '" target="_blank">' + url + '</a>');
+      return '\x00A' + (tokens.length - 1) + '\x00';
+    });
+
+  // Step 4: Escape HTML entities in remaining text (non-token portions)
+  text = escapeHtml(text);
+
+  // Step 5: Restore tokens (their HTML is already clean)
+  text = text
+    .replace(/\x00CODE(\d+)\x00/g, function(m, i) { return codeBlocks[parseInt(i)]; })
+    .replace(/\x00Q(\d+)\x00/g, function(m, i) { return blockquoteTokens[parseInt(i)]; })
+    .replace(/\x00[A-Z](\d+)\x00/g, function(m, i) { return tokens[parseInt(i)]; });
+
+  // Step 6: Wrap in paragraphs (double newline separation)
+  var paragraphs = text.split(/\n\n+/).map(function(p) {
+    if (p.length > 0 && p.indexOf('<pre') !== 0 && p.indexOf('<blockquote') !== 0) {
+      return '<p>' + p.replace(/\n/g, '<br>') + '</p>';
     }
     return p;
   }).join('\n');
 
-  return html;
+  return paragraphs;
 }
 
 /**
@@ -140,6 +200,7 @@ function getPreviewStyles() {
 
 module.exports = {
   renderMarkdown,
+  simpleMarkdownRender,
   getPreviewStyles,
   DOMPURIFY_CONFIG
 };
